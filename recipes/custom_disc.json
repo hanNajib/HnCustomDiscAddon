@@ -1,0 +1,30 @@
+{
+  "format_version": "1.20.10",
+  "minecraft:recipe_shaped": {
+    "description": {
+      "identifier": "hn:recipe_custom_disc"
+    },
+    "tags": [
+      "crafting_table"
+    ],
+    "pattern": [
+      " C ",
+      "RAR",
+      " C "
+    ],
+    "key": {
+      "C": "minecraft:coal",
+      "R": "minecraft:redstone",
+      "A": "minecraft:amethyst_shard"
+    },
+    "unlock": [
+      {
+        "item": "minecraft:amethyst_shard"
+      },
+      {
+        "item": "minecraft:redstone"
+      }
+    ],
+    "result": "hn:custom_disc"
+  }
+}

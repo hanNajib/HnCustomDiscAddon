@@ -1,0 +1,23 @@
+{
+  "format_version": "1.26.0",
+  "minecraft:item": {
+    "description": {
+      "identifier": "hn:custom_disc",
+      "menu_category": { "category": "items" }
+    },
+    "components": {
+      "minecraft:record": {
+        "duration": 3600.0,
+        "comparator_signal": 15
+      },
+      "minecraft:max_stack_size": 1,
+      "minecraft:icon": {
+        "textures": { "default": "custom_disc", "dyed": "custom_disc_gray" }
+      },
+      "minecraft:display_name": {
+        "value": "§eBlank Disc"
+      },
+      "minecraft:dyeable": { "default_color": "#ffffff" }
+    }
+  }
+}
