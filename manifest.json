@@ -2,8 +2,8 @@
   "format_version": 2,
   "header": {
     "description": "§lYoutube : §r§6Hann Undefined.\nv1.0.0",
-    "name": "§gHn Custom Disc",
-    "uuid": "de4e0617-c050-43e3-933d-4347c6af1ac3",
+    "name": "§gDEV Hn Custom Disc",
+    "uuid": "1ac14ec4-a922-47c6-bcfc-e32ae814aa5f",
     "version": [
       1,
       0,
@@ -18,7 +18,7 @@
   "modules": [
     {
       "type": "data",
-      "uuid": "16c860a8-1b02-4715-bb7c-c95b6b6c6ec9",
+      "uuid": "4d744aa2-58e1-4059-8171-dc76302ad955",
       "version": [
         1,
         0,
@@ -28,7 +28,7 @@
     {
       "type": "script",
       "language": "javascript",
-      "uuid": "f690141c-1b70-4e26-a9d5-74b19701e41d",
+      "uuid": "3ef5f0b6-ebab-4927-8023-c5d212d8aa12",
       "entry": "scripts/index.js",
       "version": [
         1,

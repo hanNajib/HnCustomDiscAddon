@@ -3,7 +3,7 @@
   "minecraft:item": {
     "description": {
       "identifier": "hn:custom_disc",
-      "menu_category": { "category": "items" }
+      "menu_category": { "category": "items", "group": "minecraft:itemGroup.name.record" }
     },
     "components": {
       "minecraft:record": {
@@ -18,6 +18,6 @@
         "value": "§eBlank Disc"
       },
       "minecraft:dyeable": { "default_color": "#ffffff" }
-    }
+    } 
   }
 }
