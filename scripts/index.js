@@ -1,6 +1,6 @@
 import { world, system, ItemStack } from "@minecraft/server";
 import { ActionFormData, ModalFormData, MessageFormData } from "@minecraft/server-ui";
-import { playMusicAt, stopMusicAt, getSongDuration } from './musicEngine.js';
+import { playMusicAt, stopMusicAt } from './musicEngine.js';
 
 // --- CONFIG & CACHE ---
 const activeJukes = new Map(); // Stores { key: timeoutId }
@@ -10,7 +10,7 @@ let dbLocation = DB_DEFAULT_LOC;
 const playerBuffers = new Map();
 
 // Helper to create location keys
-const getJukeKey = (l) => `juke_${Math.floor(l.x)}_${Math.floor(l.y)}_${Math.floor(l.z)}`;
+const getJukeKey = (l, dimensionId = "minecraft:overworld") => `juke_${dimensionId}_${Math.floor(l.x)}_${Math.floor(l.y)}_${Math.floor(l.z)}`;
 
 /**
  * Determines disc color based on data hash (Limit 64 chars)
@@ -103,7 +103,8 @@ system.run(() => {
                 setDatabaseLocation(DB_DEFAULT_LOC);
             } else {
                 // Parse coordinates of any active tickingarea coords
-                const match = statusMsg.match(/\{(-?\d+),\s*(-?\d+),\s*(-?\d+)\}/);
+                // Bedrock coordinates format is: x, y, z to x, y, z (without curly braces)
+                const match = statusMsg.match(/(-?\d+),\s*(-?\d+),\s*(-?\d+)/);
                 if (match) {
                     const activeLoc = {
                         x: parseInt(match[1]),
@@ -190,7 +191,7 @@ world.beforeEvents.playerInteractWithBlock.subscribe(ev => {
     if (block.typeId !== "minecraft:jukebox") return;
 
     const j = block.getComponent("minecraft:record_player");
-    const k = getJukeKey(block.location);
+    const k = getJukeKey(block.location, block.dimension.id);
 
     if (j?.getRecord() && itemStack?.typeId === "hn:custom_disc") return;
 
@@ -217,7 +218,7 @@ world.afterEvents.playerInteractWithBlock.subscribe(ev => {
     const { block, player: p } = ev;
     if (block.typeId !== "minecraft:jukebox") return;
 
-    const k = getJukeKey(block.location);
+    const k = getJukeKey(block.location, block.dimension.id);
     const j = block.getComponent("minecraft:record_player");
 
     system.run(() => {
@@ -230,13 +231,23 @@ world.afterEvents.playerInteractWithBlock.subscribe(ev => {
 
         if (activeJukes.has(k)) return;
 
-        // Stop the vanilla 'cat' record sound around the jukebox
-        try {
-            block.dimension.runCommand(`stopsound @a[x=${block.location.x},y=${block.location.y},z=${block.location.z},rm=0,r=32] record.cat`);
-        } catch (e) {}
+        // Stop the vanilla 'cat' record sound around the jukebox natively
+        const nearbyPlayers = block.dimension.getPlayers({
+            location: block.location,
+            maxDistance: 32
+        });
+        for (const player of nearbyPlayers) {
+            try {
+                player.stopSound("record.cat");
+            } catch {}
+        }
 
-        const dur = getSongDuration(jukeInfo.data);
-        playMusicAt(block.dimension, block.location, jukeInfo.data, k);
+        const dur = playMusicAt(block.dimension, block.location, jukeInfo.data, k);
+        if (dur === 0) {
+            cleanup(k);
+            return;
+        }
+        
         p.onScreenDisplay.setActionBar({ rawtext: [{ text: "§5" }, { translate: "record.nowPlaying", with: [jukeInfo.name] }] });
 
         const rId = system.runTimeout(() => {
@@ -256,8 +267,13 @@ world.afterEvents.playerInteractWithBlock.subscribe(ev => {
 // 1. Destroyed by Player
 world.afterEvents.playerBreakBlock.subscribe(ev => {
     if (ev.brokenBlockPermutation.typeId === "minecraft:jukebox") {
-        cleanup(getJukeKey(ev.block.location));
+        cleanup(getJukeKey(ev.block.location, ev.block.dimension.id));
     }
+});
+
+// 2. Player Left World (Buffer Cleanup)
+world.afterEvents.playerLeave.subscribe(ev => {
+    playerBuffers.delete(ev.playerId);
 });
 
 /**
@@ -266,10 +282,15 @@ world.afterEvents.playerBreakBlock.subscribe(ev => {
  */
 system.runInterval(() => {
     for (const key of activeJukes.keys()) {
-        const [_, x, y, z] = key.split('_').map(Number);
+        const parts = key.split('_');
+        if (parts.length < 5) continue;
+        const dimensionId = parts[1];
+        const x = Number(parts[2]);
+        const y = Number(parts[3]);
+        const z = Number(parts[4]);
         const loc = { x, y, z };
 
-        const block = world.getDimension("overworld").getBlock(loc);
+        const block = world.getDimension(dimensionId).getBlock(loc);
 
         if (!block || !block.isValid || block.typeId !== "minecraft:jukebox") {
             cleanup(key);
@@ -340,7 +361,7 @@ async function openBurner(p, slot) {
         if (currentBuffer.data.length === 0 && !oldD) {
             menu.button(`§bAdd Data to Buffer\n§8[Paste Data]`, "textures/ui/plus");
             actionMap.push("buffer_add");
-            menu.button("§dWorld Song Library\n§8[Buka Library]", "textures/ui/book_portfolio");
+            menu.button("§dWorld Song Library\n§8[Open Library]", "textures/items/book_portfolio");
             actionMap.push("open_library");
         }
 
@@ -360,9 +381,9 @@ async function openBurner(p, slot) {
             menu.button("Lock Disc", "textures/ui/lock"); actionMap.push("lock");
             menu.button("Format Disc", "textures/ui/trash_default"); actionMap.push("format");
             
-            menu.button("§6Simpan ke Library", "textures/ui/download_backup");
+            menu.button("§6Save to Library", "textures/ui/download_backup");
             actionMap.push("save_to_library");
-            menu.button("§dWorld Song Library", "textures/ui/book_portfolio");
+            menu.button("§dWorld Song Library", "textures/items/book_portfolio");
             actionMap.push("open_library");
         }
     } else {
@@ -372,7 +393,7 @@ async function openBurner(p, slot) {
             menu.button("§aUnlock Disc", "textures/ui/lock"); actionMap.push("unlock");
         }
         
-        menu.button("§dWorld Song Library", "textures/ui/book_portfolio");
+        menu.button("§dWorld Song Library", "textures/items/book_portfolio");
         actionMap.push("open_library");
     }
 
@@ -418,6 +439,11 @@ async function openBurner(p, slot) {
         return openBurner(p, slot);
 
     } else if (action === "burn_buffer") {
+        const currentItem = inv.getItem(slot);
+        if (!currentItem || currentItem.typeId !== "hn:custom_disc") {
+            p.sendMessage("§cError: Item di slot telah berubah atau dipindahkan!");
+            return;
+        }
         const { name, data } = currentBuffer;
 
         const disc = new ItemStack("hn:custom_disc");
@@ -447,13 +473,19 @@ async function openBurner(p, slot) {
 
         if (renRes.canceled || !renRes.formValues[0]) return;
 
+        const currentItem = inv.getItem(slot);
+        if (!currentItem || currentItem.typeId !== "hn:custom_disc") {
+            p.sendMessage("§cError: Item in slot has changed or been moved!");
+            return;
+        }
+
         const newName = renRes.formValues[0];
-        item.setDynamicProperty("s_name", newName);
+        currentItem.setDynamicProperty("s_name", newName);
 
         const newLore = [`§7${newName}`, "§8[Hn-Bit Encoded]"];
-        item.setLore(newLore);
+        currentItem.setLore(newLore);
 
-        inv.setItem(slot, item);
+        inv.setItem(slot, currentItem);
         p.playSound("use.wood");
 
     } else if (action === "lock") {
@@ -468,27 +500,45 @@ async function openBurner(p, slot) {
             return openBurner(p, slot);
         }
 
-        item.setDynamicProperty("s_locked", true);
-        item.setDynamicProperty("s_owner", p.name);
+        const currentItem = inv.getItem(slot);
+        if (!currentItem || currentItem.typeId !== "hn:custom_disc") {
+            p.sendMessage("§cError: Item in slot has changed or been moved!");
+            return;
+        }
 
-        item.setLore([`§7${oldN}`, "§c[Locked]", `§d[Owner: ${p.name}]`]);
-        inv.setItem(slot, item);
+        currentItem.setDynamicProperty("s_locked", true);
+        currentItem.setDynamicProperty("s_owner", p.name);
+
+        currentItem.setLore([`§7${oldN}`, "§c[Locked]", `§d[Owner: ${p.name}]`]);
+        inv.setItem(slot, currentItem);
 
         p.playSound("block.anvil.use");
         p.sendMessage("§aTrack locked successfully!");
 
     } else if (action === "unlock") {
-        item.setDynamicProperty("s_locked", false);
-        item.setDynamicProperty("s_owner", undefined);
+        const currentItem = inv.getItem(slot);
+        if (!currentItem || currentItem.typeId !== "hn:custom_disc") {
+            p.sendMessage("§cError: Item in slot has changed or been moved!");
+            return;
+        }
+
+        currentItem.setDynamicProperty("s_locked", false);
+        currentItem.setDynamicProperty("s_owner", undefined);
 
         const newLore = [`§7${oldN}`, "§8[Hn-Bit Encoded]"];
-        item.setLore(newLore);
+        currentItem.setLore(newLore);
 
-        inv.setItem(slot, item);
+        inv.setItem(slot, currentItem);
         p.playSound("random.break");
         p.sendMessage("§aTrack unlocked successfully.");
 
     } else if (action === "format") {
+        const currentItem = inv.getItem(slot);
+        if (!currentItem || currentItem.typeId !== "hn:custom_disc") {
+            p.sendMessage("§cError: Item in slot has changed or been moved!");
+            return;
+        }
+
         const disc = new ItemStack("hn:custom_disc");
         disc.nameTag = "§eBlank Disc";
         disc.setLore(["§8[Blank Disc]"]);
@@ -496,6 +546,12 @@ async function openBurner(p, slot) {
         p.playSound("random.fizz");
 
     } else if (action === "clone") {
+        const currentItem = inv.getItem(slot);
+        if (!currentItem || currentItem.typeId !== "hn:custom_disc") {
+            p.sendMessage("§cError: Item in slot has changed or been moved!");
+            return;
+        }
+
         let emptySlot = -1;
         for (let i = 0; i < inv.size; i++) {
             const it = inv.getItem(i);
@@ -505,7 +561,7 @@ async function openBurner(p, slot) {
         }
         if (emptySlot === -1) return p.sendMessage("§cNo blank disc found!");
 
-        const clone = item.clone();
+        const clone = currentItem.clone();
         clone.amount = 1;
         const blank = inv.getItem(emptySlot);
         if (blank.amount > 1) {
@@ -518,7 +574,7 @@ async function openBurner(p, slot) {
         const remainder = inv.addItem(clone);
         if (remainder) {
             p.dimension.spawnItem(remainder, p.location);
-            p.sendMessage("§eInventori penuh! Piringan hasil klon dijatuhkan di tanah.");
+            p.sendMessage("§eInventory full! Cloned disc dropped on the ground.");
         }
         p.playSound("random.levelup");
         
@@ -530,12 +586,12 @@ async function openBurner(p, slot) {
         if (saveRes.success) {
             p.playSound("random.levelup");
             if (saveRes.isNew) {
-                p.sendMessage(`§aBerhasil menyimpan lagu "§e${oldN}§a" ke Perpustakaan Dunia!`);
+                p.sendMessage(`§aSuccessfully saved track "§e${oldN}§a" to the World Library!`);
             } else {
-                p.sendMessage(`§eLagu "§f${oldN}§e" sudah ada di Perpustakaan Dunia. Data diperbarui!`);
+                p.sendMessage(`§eTrack "§f${oldN}§e" already exists in the World Library. Data updated!`);
             }
         } else {
-            p.sendMessage(`§cError saat menyimpan lagu: ${saveRes.error}`);
+            p.sendMessage(`§cError saving track: ${saveRes.error}`);
             p.playSound("note.bass");
         }
         return openBurner(p, slot);
@@ -550,20 +606,20 @@ async function openLibrary(p, slot) {
     const menu = new ActionFormData().title("§dWorld Song Library");
 
     if (songs.length === 0) {
-        menu.body("§7Perpustakaan lagu kosong. Simpan lagu dari piringan hitam terlebih dahulu untuk mengisi database.");
-        menu.button("Kembali", "textures/ui/left_arrow");
+        menu.body("§7The song library is empty. Save tracks from music discs first to populate the database.");
+        menu.button("Back", "textures/ui/arrow_left");
 
         const res = await menu.show(p);
         if (res.canceled) return;
         return openBurner(p, slot);
     }
 
-    menu.body(`§7Terdapat §e${songs.length} lagu §7tersimpan di dunia ini.\nPilih lagu untuk membakar atau mengelolanya.`);
+    menu.body(`§7There are §e${songs.length} tracks §7saved in this world.\nSelect a track to burn or manage.`);
 
     for (const song of songs) {
-        menu.button(`§0${song.name}\n§8[Data: ${song.data.length} karakter]`, "textures/items/record_13");
+        menu.button(`§0${song.name}\n§8[Data: ${song.data.length} characters]`, "textures/items/record_13");
     }
-    menu.button("§cKembali", "textures/ui/left_arrow");
+    menu.button("§cBack", "textures/ui/arrow_left");
 
     const res = await menu.show(p);
     if (res.canceled) return;
@@ -583,7 +639,7 @@ async function openSongDetails(p, slot, song) {
 
     const details = new ActionFormData()
         .title(`§9Info: ${song.name}`)
-        .body(`§eNama Lagu: §f${song.name}\n§eUkuran Data: §7${song.data.length} karakter\n\n§7Pilih tindakan di bawah ini:`);
+        .body(`§eTrack Name: §f${song.name}\n§eData Size: §7${song.data.length} characters\n\n§7Select an action below:`);
 
     const actionMap = [];
 
@@ -591,17 +647,17 @@ async function openSongDetails(p, slot, song) {
     const isLocked = item && item.getDynamicProperty("s_locked");
 
     if (isBlank && !isLocked) {
-        details.button("§6Bakar ke Piringan Hitam", "textures/ui/realms_slot_check");
+        details.button("§6Burn to Music Disc", "textures/ui/realms_slot_check");
         actionMap.push("burn");
     } else {
-        details.button("§8Bakar ke Piringan (Butuh Blank Disc)", "textures/ui/realms_slot_check");
+        details.button("§8Burn to Disc (Requires Blank Disc)", "textures/ui/realms_slot_check");
         actionMap.push("burn_disabled");
     }
 
-    details.button("§cBatalkan / Hapus Lagu dari Library", "textures/ui/trash_default");
+    details.button("§cDelete Track from Library", "textures/ui/trash_default");
     actionMap.push("delete");
 
-    details.button("Kembali", "textures/ui/left_arrow");
+    details.button("Back", "textures/ui/arrow_left");
     actionMap.push("back");
 
     const res = await details.show(p);
@@ -612,7 +668,7 @@ async function openSongDetails(p, slot, song) {
     if (action === "burn") {
         const currentItem = inv.getItem(slot);
         if (!currentItem || currentItem.typeId !== "hn:custom_disc" || currentItem.getDynamicProperty("s_data")) {
-            p.sendMessage("§cError: Kamu harus memegang Blank Disc di slot aktif!");
+            p.sendMessage("§cError: You must hold a Blank Disc in your active slot!");
             return openSongDetails(p, slot, song);
         }
 
@@ -626,20 +682,20 @@ async function openSongDetails(p, slot, song) {
 
         inv.setItem(slot, currentItem);
         p.playSound("block.furnace.fire_crackle");
-        p.sendMessage(`§aBerhasil membakar lagu "§e${song.name}§a" ke piringan!`);
+        p.sendMessage(`§aSuccessfully burned track "§e${song.name}§a" to disc!`);
         return openBurner(p, slot);
 
     } else if (action === "delete") {
         const confirm = await new MessageFormData()
-            .title("Konfirmasi Hapus")
-            .body(`Apakah kamu yakin ingin menghapus lagu "§e${song.name}§r" dari Library Dunia?\n\nTindakan ini tidak bisa dibatalkan!`)
-            .button1("Batal")
-            .button2("§cHapus Lagu")
+            .title("Confirm Delete")
+            .body(`Are you sure you want to delete track "§e${song.name}§r" from the World Library?\n\nThis action cannot be undone!`)
+            .button1("Cancel")
+            .button2("§cDelete Track")
             .show(p);
 
         if (!confirm.canceled && confirm.selection === 1) {
             deleteSongFromLibrary(song.id);
-            p.sendMessage(`§eLagu "§f${song.name}§e" telah dihapus dari Library.`);
+            p.sendMessage(`§eTrack "§f${song.name}§e" has been deleted from the Library.`);
             p.playSound("random.break");
         }
         return openLibrary(p, slot);

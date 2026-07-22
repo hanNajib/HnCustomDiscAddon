@@ -72,7 +72,12 @@ export function playMusicAt(dimension, location, songString, blockKey) {
     
     // Optimasi: Decode sekali di awal, bukan per tick
     const events = decodeHnBit(songString);
-    if (events.length === 0) return;
+    if (events.length === 0) return 0;
+
+    let duration = 0;
+    for (const ev of events) {
+        duration += ev.delay;
+    }
 
     let idx = 0;
     const tick = () => {
@@ -102,6 +107,8 @@ export function playMusicAt(dimension, location, songString, blockKey) {
 
     activeSongs.set(blockKey, { runId: null });
     tick();
+
+    return duration;
 }
 
 export function stopMusicAt(key) {
